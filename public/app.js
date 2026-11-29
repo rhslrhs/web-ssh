@@ -1115,14 +1115,37 @@ $('#line-input').addEventListener('submit', (e) => {
   e.preventDefault();
   sendInput($('#line-text').value + '\r');
   $('#line-text').value = '';
+  linePrev = '';
 });
 // 입력창이 비어 있을 때 ⌫ 는 터미널에서 한 글자 지우기 (입력창에 쓰던 글자는 그대로 편집)
 $('#line-text').addEventListener('keydown', (e) => {
-  if (e.key === 'Backspace' && !e.target.value && !e.isComposing) { e.preventDefault(); sendInput('\x7f'); }
+  if (e.key === 'Backspace' && !e.target.value && !e.isComposing) { e.preventDefault(); sendInput('\x7f'); return; }
+  // 실제 키보드: 입력창이 비어 있으면 Ctrl+글자는 터미널로 (Ctrl+V 붙여넣기는 그대로)
+  if (e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && !e.target.value && e.key.length === 1 && e.key.toLowerCase() !== 'v') {
+    const c = e.key.toUpperCase().charCodeAt(0);
+    if (c >= 64 && c <= 95) { e.preventDefault(); sendInput(String.fromCharCode(c - 64)); }
+  }
+});
+// 특수키 바의 Ctrl/Alt 를 켠 뒤 입력창에 친 글자 하나는 입력창에 넣지 않고 Ctrl/Alt 조합으로 터미널에 보낸다
+// (휴대폰 키보드는 keydown 에 글자를 알려 주지 않는 경우가 많아 input 에서 방금 들어온 글자를 꺼낸다)
+let linePrev = '';
+$('#line-text').addEventListener('input', (e) => {
+  const el = e.target;
+  if ((mods.ctrl || mods.alt) && el.value.length === linePrev.length + 1) {
+    const pos = el.selectionStart || el.value.length;
+    const ch = el.value.slice(pos - 1, pos);
+    if (ch && el.value.slice(0, pos - 1) + el.value.slice(pos) === linePrev) {
+      el.value = linePrev;
+      el.setSelectionRange(pos - 1, pos - 1);
+      sendInput(applyMods(ch));
+    }
+  }
+  linePrev = el.value;
 });
 $('#line-noenter').addEventListener('click', () => {
   sendInput($('#line-text').value);
   $('#line-text').value = '';
+  linePrev = '';
   $('#line-text').focus();
 });
 
