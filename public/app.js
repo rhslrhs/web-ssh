@@ -1216,6 +1216,10 @@ function buildKeybar() {
     b.addEventListener('pointerleave', stop);
     bar.append(b);
   }
+  // 안드로이드: 버튼을 길게 누르면 contextmenu(복사·검색 등 팝업)가 뜨고 반복 입력이 끊긴다 → 막기
+  for (const el of [bar, $('.term-bar'), $('#line-input')]) {
+    el.addEventListener('contextmenu', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  }
   bar.hidden = !store.get('keybar', isTouch);
   $('.term-bar [data-act=keys]').classList.toggle('on', !bar.hidden);
 }
