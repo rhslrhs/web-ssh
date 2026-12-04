@@ -488,6 +488,20 @@ async function testSessionAndPush() {
   assert.deepStrictEqual(p, { title: 'PC-WSL · web-ssh', body: '✅ 작업을 마쳤습니다', url: './#/term/h1', tag: 'claude-h1-s1' });
   p = push.fromHook({ hook_event_name: 'Notification', message: 'Claude needs your permission to use Bash', cwd: 'C:\\dev\\app' }, null);
   assert(p.title === 'Claude · app' && p.body.includes('permission') && !JSON.stringify(p).includes('secret')); ok('훅 → 알림 내용 변환 (대화 내용 제외)');
+
+  // 한 서버의 tmux 세션별 호스트 고르기
+  assert.strictEqual(push.tmuxSessionOf('bash -l ~/.local/bin/claude-tmux ~/dev/git claude-ws claude -r abc'), 'claude-ws');
+  assert.strictEqual(push.tmuxSessionOf('bash -l ~/.local/bin/claude-tmux'), 'claude');
+  assert.strictEqual(push.tmuxSessionOf('wsl -d Ubuntu -- tmux new -As work'), 'work');
+  assert.strictEqual(push.tmuxSessionOf(''), '');
+  const mkHost = (id, command, host = '127.0.0.1') => ({ id, host, port: 22, username: 'deploy', jumpId: '', command });
+  const hs = [mkHost('plain', ''), mkHost('a', 'claude-tmux ~/dev/git claude -r'), mkHost('b', 'claude-tmux ~/dev/git claude-ws claude -r x'), mkHost('other', 'claude-tmux ~ claude-ws', '10.0.0.5')];
+  assert.strictEqual(push.hostForTmux(hs, hs[1], 'claude-ws').id, 'b');
+  assert.strictEqual(push.hostForTmux(hs, hs[1], 'claude').id, 'a');
+  assert.strictEqual(push.hostForTmux(hs, hs[1], 'nope').id, 'a');
+  assert.strictEqual(push.hostForTmux(hs, hs[1], '').id, 'a');
+  assert.strictEqual(push.hostForTmux(hs, null, 'claude-ws'), null);
+  ok('tmux 세션 → 알림 호스트 (같은 서버 안에서만)');
 }
 
 // ── 소프트웨어 인증기 (WebAuthn 테스트용: P-256, fmt none) ──

@@ -98,7 +98,10 @@ OLD=""; [ -f "$D/web-ssh-notify.sh" ] && OLD=$(grep -o 'Bearer wsn_[A-Za-z0-9_-]
 cat > "$D/web-ssh-notify.sh" <<'WSSH_EOF'
 #!/bin/sh
 # Claude Code 훅 → web-ssh 푸시 (재설치: web-ssh ⚙ 설정 → Claude Code 연동)
-curl -fsS -m 5 -X POST ${shq(url)} -H ${shq('Authorization: Bearer ' + token)} -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 || true
+# tmux 안이면 세션 이름을 함께 보내 알림을 누르면 그 세션의 호스트로 열리게 한다
+T=""; [ -n "$TMUX" ] && T=$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+Q=""; [ -n "$T" ] && Q="${url.includes('?') ? '&' : '?'}tmux=$T"
+curl -fsS -m 5 -X POST ${shq(url)}"$Q" -H ${shq('Authorization: Bearer ' + token)} -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 || true
 WSSH_EOF
 chmod 700 "$D/web-ssh-notify.sh"
 S="$D/settings.json"
@@ -153,7 +156,9 @@ app.post('/api/notify', async (req, res) => {
   notifyHits = notifyHits.filter((t) => now - t < 60e3);
   if (notifyHits.length >= 30) return res.status(429).json({ error: '알림이 너무 많습니다 (분당 30회)' });
   notifyHits.push(now);
-  const host = req.query.host ? store.get(String(req.query.host)) : null;
+  const base = req.query.host ? store.get(String(req.query.host)) : null;
+  // 한 서버에서 tmux 세션을 여러 개 쓰면(호스트도 여러 개) 알림을 보낸 세션의 호스트로 연다
+  const host = push.hostForTmux(store.list(), base, String(req.query.tmux || '').slice(0, 100));
   try { res.json(await push.send(push.fromHook(req.body, host))); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
