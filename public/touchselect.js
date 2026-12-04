@@ -32,6 +32,7 @@ function setupTouchSelect(term, el, wrap, { onCopy, onOpenAll, onTap } = {}) {
   ui.innerHTML =
     '<div class="tsel-bar">' +
     '<button type="button" data-t="copy" class="primary">복사</button>' +
+    '<button type="button" data-t="open" hidden>열기 ↗</button>' +
     '<button type="button" data-t="line">줄 단위</button>' +
     '<button type="button" data-t="all">전체…</button>' +
     '<button type="button" data-t="close" aria-label="선택 닫기">✕</button>' +
@@ -41,6 +42,7 @@ function setupTouchSelect(term, el, wrap, { onCopy, onOpenAll, onTap } = {}) {
   const bar = ui.querySelector('.tsel-bar');
   const hA = ui.querySelector('[data-h="a"]');
   const hB = ui.querySelector('[data-h="b"]');
+  const openBtn = ui.querySelector('[data-t="open"]');
 
   const buf = () => term.buffer.active;
   const screenEl = () => term.element && term.element.querySelector('.xterm-screen');
@@ -62,16 +64,60 @@ function setupTouchSelect(term, el, wrap, { onCopy, onOpenAll, onTap } = {}) {
     return c.getChars() || ' ';
   }
   const isWord = (line, i) => i >= 0 && i < term.cols && !/\s/.test(cellChar(line, i));
+  // 줄 끝에서 잘린 단어가 다음 줄로 이어지는가: 터미널이 접은 줄(isWrapped)이거나,
+  // tmux 등이 다시 그려 접힘 표시가 없어도 링크(://)가 줄 끝까지 차 있으면 이어진 것으로 본다
+  const rowText = (y, from, to) => {
+    const l = buf().getLine(y);
+    let t = '';
+    for (let i = from; i <= to; i++) t += cellChar(l, i);
+    return t;
+  };
+  const looksUrl = (t) => /:\/\//.test(t);
+  function joins(y, segText) {
+    const next = buf().getLine(y + 1);
+    if (!next || !isWord(next, 0) || !isWord(buf().getLine(y), term.cols - 1)) return false;
+    return next.isWrapped || looksUrl(segText);
+  }
   function wordAt(p) {
     const line = buf().getLine(p.y);
-    let s = p.x;
-    let e = p.x;
-    if (isWord(line, p.x)) {
-      while (isWord(line, s - 1)) s--;
-      while (isWord(line, e + 1)) e++;
+    let s = { x: p.x, y: p.y };
+    let e = { x: p.x, y: p.y };
+    if (!isWord(line, p.x)) return [s, e];
+    while (isWord(line, s.x - 1)) s.x--;
+    while (isWord(line, e.x + 1)) e.x++;
+    // 링크가 여러 줄에 걸쳐 있으면 이어서 (최대 10줄씩)
+    for (let n = 0; n < 10 && e.x === term.cols - 1; n++) {
+      if (!joins(e.y, rowText(s.y, s.x, term.cols - 1))) break;
+      const l = buf().getLine(e.y + 1);
+      e = { x: 0, y: e.y + 1 };
+      while (isWord(l, e.x + 1)) e.x++;
     }
-    return [{ x: s, y: p.y }, { x: e, y: p.y }];
+    for (let n = 0; n < 10 && s.x === 0 && s.y > 0; n++) {
+      const pl = buf().getLine(s.y - 1);
+      let x = term.cols - 1;
+      if (!isWord(pl, x)) break;
+      while (isWord(pl, x - 1)) x--;
+      if (!joins(s.y - 1, rowText(s.y - 1, x, term.cols - 1))) break;
+      s = { x, y: s.y - 1 };
+    }
+    return [s, e];
   }
+
+  // 선택한 글자 안의 링크 (줄바꿈으로 잘린 것은 이어 붙임). http/https 만.
+  function linkIn(text) {
+    const m = /https?:\/\/[^\s<>"'`]+/i.exec((text || '').replace(/\s*\n\s*/g, ''));
+    if (!m) return '';
+    let u = m[0].replace(/[.,;:!?'"]+$/, '');
+    // 끝의 닫는 괄호는 짝이 없을 때만 떼어 낸다 (위키 주소 등)
+    while (/[)\]}>]$/.test(u)) {
+      const c = u.slice(-1);
+      const o = { ')': '(', ']': '[', '}': '{', '>': '<' }[c];
+      if (u.split(o).length >= u.split(c).length) break;
+      u = u.slice(0, -1).replace(/[.,;:!?'"]+$/, '');
+    }
+    try { return /^https?:$/.test(new URL(u).protocol) ? u : ''; } catch { return ''; }
+  }
+  let link = '';
 
   function apply() {
     if (!a || !b) return;
@@ -88,6 +134,9 @@ function setupTouchSelect(term, el, wrap, { onCopy, onOpenAll, onTap } = {}) {
     const len = (e.y - s.y) * term.cols + (e.x - s.x) + 1;
     applying = true;
     try { term.select(s.x, s.y, Math.max(1, len)); } finally { applying = false; }
+    link = linkIn(term.getSelection());
+    openBtn.hidden = !link;
+    openBtn.title = link;
     place();
   }
 
@@ -274,6 +323,10 @@ function setupTouchSelect(term, el, wrap, { onCopy, onOpenAll, onTap } = {}) {
     if (act === 'copy') {
       const text = term.getSelection();
       if (text && onCopy && (await onCopy(text)) !== false) end();
+    } else if (act === 'open') {
+      // PWA 에서는 기본 브라우저(또는 그 안의 탭)로 열린다
+      if (link) window.open(link, '_blank', 'noopener');
+      end();
     } else if (act === 'line') {
       if (cmp(a, b) > 0) [a, b] = [b, a];
       a = { x: 0, y: a.y };
