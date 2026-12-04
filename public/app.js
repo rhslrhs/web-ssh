@@ -303,14 +303,14 @@ async function openWake(id) {
     setWake('선택한 PC 는 다음부터 바로 켜집니다.', '');
     $('#wake-choose').replaceChildren(...cands.map((x) => h('button', { type: 'button', class: 'ghost', onclick: () => {
       store.set('wakeHost', x.id);
-      location.hash = '#/wake/' + encodeURIComponent(x.id);
+      navTo('#/wake/' + encodeURIComponent(x.id));
     } }, h('b', {}, x.name), h('small', { class: 'muted' }, x.host))));
     $('#wake-choose').hidden = false;
     return;
   }
   $('#wake-title').textContent = host.name;
   $('#wake-other').hidden = cands.length < 2;
-  const go = () => { if (run === wakeRun) location.hash = '#/term/' + encodeURIComponent(host.id); };
+  const go = () => { if (run === wakeRun) navTo('#/term/' + encodeURIComponent(host.id)); };
   $('#wake-connect').onclick = go;
 
   setWake('상태 확인 중…', 'busy');
@@ -347,7 +347,7 @@ async function openWake(id) {
 }
 $('#wake-other').addEventListener('click', () => {
   store.set('wakeHost', '');
-  if (location.hash === '#/wake') openWake(null); else location.hash = '#/wake';
+  if (location.hash === '#/wake') openWake(null); else navTo('#/wake');
 });
 
 // ── 호스트 편집 ──
@@ -438,7 +438,10 @@ if (pushSupported) {
 if ('serviceWorker' in navigator) {
   // 알림 클릭 → 이미 열린 창에서 해당 터미널로 이동
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data && e.data.type === 'navigate' && typeof e.data.url === 'string' && e.data.url.startsWith(location.origin)) location.href = e.data.url;
+    if (e.data && e.data.type === 'navigate' && typeof e.data.url === 'string' && e.data.url.startsWith(location.origin)) {
+      const u = new URL(e.data.url);
+      if (u.pathname === location.pathname) navTo(u.hash || '#/'); else location.href = e.data.url;
+    }
   });
 }
 const b64ToBytes = (b64) => {
@@ -1229,6 +1232,31 @@ $('#line-input').hidden = !store.get('lineInput', isTouch);
 $('.term-bar [data-act=input]').classList.toggle('on', !$('#line-input').hidden);
 
 // ── 라우팅 ──
+// 방문 기록은 늘 "목록 ← 화면 하나"(터미널/켜기) 두 단계로 유지한다.
+// 그래야 안드로이드 뒤로가기가 다른 세션이 아니라 목록으로 간다.
+const isSub = (hash) => /^#\/(term|wake)(\/|$)/.test(hash || '');
+function navTo(hash) {
+  if (hash === location.hash) return;
+  if (isSub(location.hash) && isSub(hash)) location.replace(hash); // 화면 → 화면: 바꿔치기
+  else if (isSub(location.hash) && !isSub(hash) && history.state && history.state.sub) history.back(); // 목록으로 = 뒤로
+  else location.hash = hash;
+}
+// 터미널/켜기 화면으로 바로 열린 경우(알림·바로가기) 아래에 목록을 깔아 둔다
+if (isSub(location.hash)) {
+  const target = location.hash;
+  history.replaceState(null, '', '#/');
+  history.pushState({ sub: 1 }, '', target);
+}
+// 화면 기록에 표시 (← 목록 버튼이 새 기록을 쌓지 않고 뒤로 가게)
+window.addEventListener('hashchange', () => {
+  if (isSub(location.hash) && !(history.state && history.state.sub)) history.replaceState({ sub: 1 }, '');
+});
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const hash = a.getAttribute('href') === '#' ? '#/' : a.getAttribute('href');
+  if (isSub(location.hash)) { e.preventDefault(); navTo(hash); }
+});
 function route() {
   const m = location.hash.match(/^#\/term\/(.+)$/);
   if (m) { clearInterval(statusTimer); openTerm(decodeURIComponent(m[1])); return; }
