@@ -282,12 +282,13 @@ function setWake(msg, state) {
 }
 const mmss = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-async function openWake(id) {
+async function openWake(id, force) {
   const run = ++wakeRun;
   showView('wake');
   document.title = 'PC 켜기 — Web SSH';
   $('#wake-choose').hidden = true;
   $('#wake-connect').hidden = true;
+  $('#wake-send').hidden = true;
   $('#wake-other').hidden = true;
   $('#wake-title').textContent = 'PC 켜기';
   setWake('', '');
@@ -318,6 +319,15 @@ async function openWake(id) {
   if (run !== wakeRun) return;
   if (st.online) { setWake('이미 켜져 있습니다. 접속합니다…', 'ok'); await sleep(600); return go(); }
   if (!host.mac) return setWake('이 호스트에는 WOL MAC 이 없습니다.', 'err');
+  // 이 화면(방문 기록)에서 이미 켜기를 보냈다면 다시 자동으로 보내지 않는다:
+  // 작업 후 PC 를 끄고 나중에 앱을 다시 열거나(로그인 후 같은 화면 복원) 뒤로 가기로 돌아온 경우
+  if (!force && history.state && history.state.woke) {
+    setWake('PC 가 꺼져 있습니다.', '');
+    $('#wake-send').onclick = () => openWake(id, true);
+    $('#wake-send').hidden = false;
+    return;
+  }
+  history.replaceState({ ...(history.state || {}), sub: 1, woke: Date.now() }, '');
   try { await api('POST', `api/hosts/${host.id}/wake`); } catch (e) { return setWake(e.message, 'err'); }
   $('#wake-connect').hidden = false;
   const t0 = Date.now();
@@ -1242,7 +1252,7 @@ function navTo(hash) {
   else location.hash = hash;
 }
 // 터미널/켜기 화면으로 바로 열린 경우(알림·바로가기) 아래에 목록을 깔아 둔다
-if (isSub(location.hash)) {
+if (isSub(location.hash) && !(history.state && history.state.sub)) { // 새로고침·복원이면 이미 깔려 있음
   const target = location.hash;
   history.replaceState(null, '', '#/');
   history.pushState({ sub: 1 }, '', target);
